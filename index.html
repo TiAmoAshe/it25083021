@@ -1,1 +1,359 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>☄️ 隕石よけゲーム v2</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{background:#05050f;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-height:100vh;font-family:'Hiragino Kaku Gothic ProN','Hiragino Sans','Meiryo',sans-serif;padding:12px 0 20px;}
+  h1{color:#7bb8ff;font-size:18px;font-weight:500;letter-spacing:0.12em;margin-bottom:8px;text-shadow:0 0 18px #3d5affaa;}
+  #gw{position:relative;width:100%;max-width:390px;}
+  #hud{display:flex;justify-content:space-between;align-items:center;padding:6px 8px 4px;width:100%;max-width:390px;}
+  #hud span{font-size:12px;color:#778;}
+  #hud strong{font-size:15px;font-weight:500;color:#cde;}
+  #cv{display:block;width:100%;max-width:390px;border-radius:12px;border:1px solid #223;touch-action:none;background:#0a0a1a;cursor:crosshair;}
+  #ov{position:absolute;top:0;left:0;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:12px;background:rgba(5,5,18,0.92);}
+  #ov h2{color:#fff;font-size:22px;font-weight:500;margin:0 0 6px;letter-spacing:0.08em;}
+  #ov p{color:#889;font-size:13px;margin:0 0 20px;text-align:center;line-height:1.8;}
+  .obtn{background:linear-gradient(135deg,#1e3aff,#5b21ff);color:#fff;border:none;border-radius:8px;padding:12px 32px;font-size:15px;cursor:pointer;letter-spacing:0.06em;font-family:inherit;}
+  .obtn:hover{opacity:0.85;}
+  #upgv{position:absolute;top:0;left:0;width:100%;height:100%;display:none;flex-direction:column;align-items:center;justify-content:center;border-radius:12px;background:rgba(5,5,18,0.95);}
+  #upgv h2{color:#ffe04a;font-size:18px;font-weight:500;margin:0 0 14px;letter-spacing:0.1em;}
+  .upcard{background:#0e0e28;border:1px solid #334;border-radius:10px;padding:12px 16px;margin:5px 12px;cursor:pointer;display:flex;align-items:center;gap:12px;transition:background 0.15s;}
+  .upcard:hover{background:#1a1a40;}
+  .upicon{font-size:24px;width:36px;text-align:center;}
+  .uptitle{color:#eef;font-size:14px;font-weight:500;}
+  .updesc{color:#778;font-size:12px;margin-top:2px;}
+  #bottombar{width:100%;max-width:390px;display:flex;justify-content:center;gap:16px;margin-top:6px;}
+  #bottombar button{background:none;border:1px solid #334;border-radius:6px;color:#778;font-size:12px;padding:5px 14px;cursor:pointer;font-family:inherit;}
+  #bottombar button:hover{border-color:#556;color:#aab;}
+</style>
+</head>
+<body>
+<h1>☄ 隕石よけゲーム</h1>
+<div id="hud">
+  <span>生存時間 <strong id="td">0.0秒</strong></span>
+  <span>LV<strong id="lvd">1</strong></span>
+  <span>記録 <strong id="bd">0.0秒</strong></span>
+</div>
+<div id="gw">
+  <canvas id="cv" width="390" height="540"></canvas>
+  <div id="ov">
+    <h2>☄️ 隕石よけゲーム v2</h2>
+    <p>タッチ／マウスで宇宙船を操作<br>押し続けると レーザー発射！<br>隕石を倒して レベルアップ！</p>
+    <button class="obtn" id="sb">ゲームスタート</button>
+  </div>
+  <div id="upgv">
+    <h2>⬆ アップグレードを選んでください</h2>
+    <div id="upcards"></div>
+  </div>
+</div>
+<div id="bottombar">
+  <button onclick="toggleMute()">🔇 音設定</button>
+</div>
+
+<script>
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const W=390,H=540;cv.width=W;cv.height=H;
+const td=document.getElementById('td'),bd=document.getElementById('bd'),lvd=document.getElementById('lvd');
+const ov=document.getElementById('ov'),upgv=document.getElementById('upgv'),upcards=document.getElementById('upcards');
+
+let ship,meteors,lasers,stars,particles,startTime,animId,running=false,best=0,pointerX=W/2;
+let kills=0,level=1,xp=0,xpNext=8,bossActive=false,boss=null;
+let upgrades={laserCount:1,laserCooldown:400,laserDmg:1,speed:6};
+let lastShot=0,fireHeld=false,bossWarning=0,spawnTimer=null;
+
+function rnd(a,b){return Math.random()*(b-a)+a;}
+function makeStars(){return Array.from({length:80},()=>({x:rnd(0,W),y:rnd(0,H),r:rnd(0.3,1.5),sp:rnd(0.1,0.5)}));}
+
+function init(){
+  ship={x:W/2,y:H-75,hp:3,maxHp:3,iframes:0};
+  meteors=[];lasers=[];particles=[];stars=makeStars();
+  kills=0;level=1;xp=0;xpNext=8;
+  upgrades={laserCount:1,laserCooldown:400,laserDmg:1,speed:6};
+  bossActive=false;boss=null;bossWarning=0;
+  startTime=performance.now();running=true;
+  ov.style.display='none';upgv.style.display='none';
+  lastShot=0;fireHeld=false;
+  spawnLoop();
+}
+
+function spawnLoop(){
+  if(!running||bossActive)return;
+  const el=(performance.now()-startTime)/1000;
+  const interval=Math.max(350,1050-el*22-level*14);
+  spawnMeteor();
+  spawnTimer=setTimeout(spawnLoop,interval);
+}
+
+function spawnMeteor(){
+  const el=(performance.now()-startTime)/1000;
+  const spd=1.9+el*0.13+level*0.24;
+  const big=Math.random()<0.18+level*0.03;
+  const r=big?rnd(18,27):rnd(9,15);
+  const hp=big?3:1;
+  meteors.push({x:rnd(r,W-r),y:-r-10,r,vy:spd+rnd(0,1.1),vx:rnd(-0.9,0.9),rot:rnd(0,Math.PI*2),rs:rnd(-0.07,0.07),
+    color:['#b87333','#888','#aa7744','#999966','#cc8855'][Math.floor(rnd(0,5))],hp,maxHp:hp,isBig:big});
+}
+
+function spawnBoss(){
+  bossActive=true;bossWarning=130;
+  const hp=30+level*16;
+  boss={x:W/2,y:-65,targetX:W/2,hp,maxHp:hp,r:44,bullets:[],moveTimer:0,alive:true};
+}
+
+function fireLaser(){
+  const now=performance.now();
+  if(now-lastShot<upgrades.laserCooldown)return;
+  lastShot=now;
+  const n=upgrades.laserCount,spread=15;
+  for(let i=0;i<n;i++){
+    const off=(i-(n-1)/2)*spread;
+    lasers.push({x:ship.x+off,y:ship.y-22,vy:-13,dmg:upgrades.laserDmg,w:3+(n>2?-0.5:0)});
+  }
+}
+
+function addParticles(x,y,color,n){
+  for(let i=0;i<n;i++){
+    const a=rnd(0,Math.PI*2),sp=rnd(1.5,5.5);
+    particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,r:rnd(1.5,3.5),color,life:1,decay:rnd(0.03,0.06)});
+  }
+}
+
+function gainXP(n){
+  xp+=n;
+  if(xp>=xpNext){xp=0;xpNext=Math.floor(xpNext*1.45);levelUp();}
+}
+
+function levelUp(){
+  level++;lvd.textContent=level;
+  running=false;
+  if(spawnTimer)clearTimeout(spawnTimer);
+  upgv.style.display='flex';
+  const opts=shuffleUpgrades();
+  upcards.innerHTML='';
+  opts.forEach(u=>{
+    const d=document.createElement('div');
+    d.className='upcard';
+    d.innerHTML=`<div class="upicon">${u.icon}</div><div><div class="uptitle">${u.name}</div><div class="updesc">${u.desc}</div></div>`;
+    d.onclick=()=>{u.apply();upgv.style.display='none';running=true;spawnLoop();};
+    upcards.appendChild(d);
+  });
+}
+
+function shuffleUpgrades(){
+  const all=[
+    {icon:'🔫',name:'マルチレーザー',desc:'同時発射数 +1',apply:()=>upgrades.laserCount=Math.min(upgrades.laserCount+1,5)},
+    {icon:'⚡',name:'高速射撃',desc:'クールダウン 25% 短縮',apply:()=>upgrades.laserCooldown=Math.max(75,upgrades.laserCooldown*0.75)},
+    {icon:'💥',name:'貫通弾頭',desc:'レーザーダメージ +1',apply:()=>upgrades.laserDmg++},
+    {icon:'🚀',name:'エンジン強化',desc:'移動速度アップ',apply:()=>upgrades.speed=Math.min(upgrades.speed+1.5,14)},
+    {icon:'🛡',name:'シールド回復',desc:'HP を1回復',apply:()=>{ship.hp=Math.min(ship.hp+1,ship.maxHp+1);ship.maxHp=Math.max(ship.maxHp,ship.hp);}},
+    {icon:'🌟',name:'超レーザー',desc:'ダメージ×2 / クールダウン増加',apply:()=>{upgrades.laserDmg*=2;upgrades.laserCooldown*=1.5;}},
+  ];
+  for(let i=all.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[all[i],all[j]]=[all[j],all[i]];}
+  return all.slice(0,3);
+}
+
+function drawShip(x,y,iframes){
+  ctx.save();ctx.translate(x,y);
+  if(iframes>0&&Math.floor(iframes/4)%2===0){ctx.restore();return;}
+  ctx.shadowColor='#4af';ctx.shadowBlur=16;
+  ctx.beginPath();ctx.moveTo(0,-22);ctx.lineTo(16,16);ctx.lineTo(9,10);ctx.lineTo(0,14);ctx.lineTo(-9,10);ctx.lineTo(-16,16);ctx.closePath();
+  ctx.fillStyle='#c8e0ff';ctx.fill();
+  ctx.shadowBlur=0;
+  ctx.beginPath();ctx.moveTo(0,-16);ctx.lineTo(7,7);ctx.lineTo(0,3);ctx.lineTo(-7,7);ctx.closePath();ctx.fillStyle='#7bb8ff';ctx.fill();
+  ctx.beginPath();ctx.ellipse(0,16,12,6,0,0,Math.PI*2);ctx.fillStyle='#ff6a00';ctx.globalAlpha=0.9;ctx.fill();ctx.globalAlpha=1;
+  ctx.restore();
+}
+
+function drawMeteor(m){
+  ctx.save();ctx.translate(m.x,m.y);ctx.rotate(m.rot);
+  ctx.beginPath();
+  const pts=7;
+  for(let i=0;i<pts;i++){const a=(i/pts)*Math.PI*2;const rr=m.r*(0.72+Math.sin(i*2.3)*0.28);ctx.lineTo(Math.cos(a)*rr,Math.sin(a)*rr);}
+  ctx.closePath();ctx.fillStyle=m.color;ctx.fill();
+  ctx.strokeStyle='#3a2010';ctx.lineWidth=1;ctx.stroke();
+  if(m.isBig&&m.maxHp>1){
+    ctx.rotate(-m.rot);
+    const hw=m.r*1.6,bh=4,bx=-hw/2,by=m.r+5;
+    ctx.fillStyle='#333';ctx.fillRect(bx,by,hw,bh);
+    ctx.fillStyle='#ff4444';ctx.fillRect(bx,by,hw*(m.hp/m.maxHp),bh);
+  }
+  ctx.restore();
+}
+
+function drawBoss(b){
+  ctx.save();ctx.translate(b.x,b.y);
+  ctx.shadowColor='#f04';ctx.shadowBlur=22;
+  ctx.beginPath();ctx.arc(0,0,b.r,0,Math.PI*2);ctx.fillStyle='#1a0808';ctx.fill();
+  ctx.strokeStyle='#cc2200';ctx.lineWidth=3;ctx.stroke();
+  for(let i=0;i<8;i++){
+    const a=(i/8)*Math.PI*2;
+    ctx.beginPath();ctx.moveTo(Math.cos(a)*b.r,Math.sin(a)*b.r);
+    ctx.lineTo(Math.cos(a)*(b.r+16),Math.sin(a)*(b.r+16));
+    ctx.strokeStyle='#ff3300';ctx.lineWidth=2.5;ctx.stroke();
+  }
+  ctx.shadowBlur=0;
+  ctx.beginPath();ctx.arc(0,0,b.r*0.5,0,Math.PI*2);ctx.fillStyle='#ff2200';ctx.fill();
+  ctx.beginPath();ctx.arc(-13,-8,9,0,Math.PI*2);ctx.fillStyle='#ff5500';ctx.fill();
+  ctx.beginPath();ctx.arc(13,-8,9,0,Math.PI*2);ctx.fillStyle='#ff5500';ctx.fill();
+  ctx.restore();
+  const hw=b.r*2.4,bh=7,bx=b.x-hw/2,by=b.y+b.r+9;
+  ctx.fillStyle='#1a0000';ctx.fillRect(bx,by,hw,bh);
+  ctx.fillStyle=`hsl(${Math.floor(b.hp/b.maxHp*120)},90%,48%)`;ctx.fillRect(bx,by,hw*(b.hp/b.maxHp),bh);
+  ctx.fillStyle='#fff';ctx.font='bold 10px sans-serif';ctx.textAlign='center';
+  ctx.fillText('BOSS',b.x,by-4);
+  for(const bul of b.bullets){
+    ctx.beginPath();ctx.arc(bul.x,bul.y,bul.r,0,Math.PI*2);
+    ctx.fillStyle='#ff4400';ctx.fill();
+    ctx.strokeStyle='#ff8800';ctx.lineWidth=1;ctx.stroke();
+  }
+}
+
+function drawHpBar(){
+  const bw=100,bh=7,bx=W/2-bw/2,by=H-18;
+  ctx.fillStyle='#1a1a2e';ctx.fillRect(bx,by,bw,bh);
+  ctx.fillStyle='#22cc66';ctx.fillRect(bx,by,bw*(ship.hp/ship.maxHp),bh);
+  for(let i=1;i<ship.maxHp;i++){ctx.fillStyle='#0a0a1a';ctx.fillRect(bx+(bw/ship.maxHp)*i-0.5,by,1,bh);}
+  ctx.fillStyle='#556';ctx.font='10px sans-serif';ctx.textAlign='center';
+  ctx.fillText('HP',W/2,by-3);
+}
+
+function dist(a,b){const dx=a.x-b.x,dy=a.y-b.y;return Math.sqrt(dx*dx+dy*dy);}
+
+function loop(now){
+  if(!running){animId=requestAnimationFrame(loop);return;}
+  const el=(now-startTime)/1000;
+  ctx.clearRect(0,0,W,H);ctx.fillStyle='#0a0a1a';ctx.fillRect(0,0,W,H);
+
+  for(const s of stars){
+    s.y+=s.sp;if(s.y>H){s.y=0;s.x=rnd(0,W);}
+    ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,Math.PI*2);
+    ctx.fillStyle=`rgba(200,215,255,${0.2+s.r*0.25})`;ctx.fill();
+  }
+
+  if(bossWarning>0){
+    bossWarning--;
+    ctx.save();ctx.globalAlpha=Math.abs(Math.sin(bossWarning*0.15))*0.95;
+    ctx.fillStyle='#ff3300';ctx.font='bold 20px sans-serif';ctx.textAlign='center';
+    ctx.fillText('⚠ ボス 接近中！',W/2,H/2);
+    ctx.restore();
+  }
+
+  if(fireHeld)fireLaser();
+
+  ship.x+=(pointerX-ship.x)*(upgrades.speed*0.012);
+  ship.x=Math.max(20,Math.min(W-20,ship.x));
+  if(ship.iframes>0)ship.iframes--;
+  drawShip(ship.x,ship.y,ship.iframes);
+
+  for(let i=lasers.length-1;i>=0;i--){
+    const l=lasers[i];l.y+=l.vy;
+    if(l.y<-10){lasers.splice(i,1);continue;}
+    const hue=190+upgrades.laserDmg*18;
+    ctx.beginPath();ctx.moveTo(l.x,l.y);ctx.lineTo(l.x,l.y+20);
+    ctx.strokeStyle=`hsl(${hue},100%,65%)`;ctx.lineWidth=l.w;ctx.lineCap='round';
+    ctx.shadowColor=`hsl(${hue},100%,70%)`;ctx.shadowBlur=6;ctx.stroke();ctx.shadowBlur=0;
+    let hit=false;
+    if(bossActive&&boss&&boss.alive){
+      if(dist(l,boss)<boss.r){boss.hp-=l.dmg;addParticles(l.x,l.y,'#ff6600',4);lasers.splice(i,1);hit=true;if(boss.hp<=0){killBoss();}}}
+    if(!hit){
+      for(let j=meteors.length-1;j>=0;j--){
+        const m=meteors[j];
+        if(dist(l,m)<m.r+2){m.hp-=l.dmg;addParticles(l.x,l.y,'#ff9944',3);lasers.splice(i,1);hit=true;
+          if(m.hp<=0){addParticles(m.x,m.y,m.color,m.isBig?16:8);gainXP(m.isBig?3:1);kills++;meteors.splice(j,1);}break;}}}
+  }
+
+  for(let i=meteors.length-1;i>=0;i--){
+    const m=meteors[i];m.x+=m.vx;m.y+=m.vy;m.rot+=m.rs;
+    drawMeteor(m);
+    if(m.y>H+m.r){meteors.splice(i,1);continue;}
+    if(ship.iframes===0&&dist(ship,{x:m.x,y:m.y-8})<m.r+11){
+      ship.hp--;addParticles(ship.x,ship.y,'#4af',8);ship.iframes=60;
+      meteors.splice(i,1);
+      if(ship.hp<=0){endGame(el);return;}
+    }
+  }
+
+  if(bossActive&&boss&&boss.alive){
+    boss.moveTimer--;
+    if(boss.moveTimer<=0){boss.targetX=rnd(70,W-70);boss.moveTimer=Math.floor(rnd(50,110));}
+    boss.x+=(boss.targetX-boss.x)*0.025;boss.x=Math.max(boss.r,Math.min(W-boss.r,boss.x));
+    if(boss.y<95)boss.y+=1.3;
+    const phase=Math.floor((1-boss.hp/boss.maxHp)*3);
+    if(!boss.shootTimer||--boss.shootTimer<=0){
+      boss.shootTimer=Math.max(28,75-phase*14);
+      const n=1+phase;
+      for(let i=0;i<n;i++){
+        const a=Math.PI/2+(i-(n-1)/2)*0.28;
+        boss.bullets.push({x:boss.x,y:boss.y+boss.r,vx:Math.cos(a)*3.4,vy:Math.sin(a)*3.4,r:7});
+      }
+    }
+    for(let i=boss.bullets.length-1;i>=0;i--){
+      const b=boss.bullets[i];b.x+=b.vx;b.y+=b.vy;
+      if(b.y>H+20||b.x<-20||b.x>W+20){boss.bullets.splice(i,1);continue;}
+      if(ship.iframes===0&&dist(ship,b)<b.r+13){
+        ship.hp--;addParticles(ship.x,ship.y,'#ff4400',8);ship.iframes=70;boss.bullets.splice(i,1);
+        if(ship.hp<=0){endGame(el);return;}
+      }
+    }
+    drawBoss(boss);
+  }
+
+  if(!bossActive&&kills>0&&kills%12===0){spawnBoss();}
+
+  for(let i=particles.length-1;i>=0;i--){
+    const p=particles[i];p.x+=p.vx;p.y+=p.vy;p.vx*=0.92;p.vy*=0.92;p.life-=p.decay;
+    if(p.life<=0){particles.splice(i,1);continue;}
+    ctx.beginPath();ctx.arc(p.x,p.y,p.r*p.life,0,Math.PI*2);ctx.fillStyle=p.color;ctx.globalAlpha=p.life;ctx.fill();ctx.globalAlpha=1;
+  }
+
+  drawHpBar();
+  const xpBarW=110,xbx=W/2-xpBarW/2,xby=H-28;
+  ctx.fillStyle='#1a1a30';ctx.fillRect(xbx,xby,xpBarW,4);
+  ctx.fillStyle='#ffe04a';ctx.fillRect(xbx,xby,xpBarW*(xp/xpNext),4);
+  ctx.fillStyle='#556';ctx.font='10px sans-serif';ctx.textAlign='center';
+  ctx.fillText('EXP',W/2,xby-3);
+
+  td.textContent=el.toFixed(1)+'秒';
+  animId=requestAnimationFrame(loop);
+}
+
+function killBoss(){
+  addParticles(boss.x,boss.y,'#ff4400',35);addParticles(boss.x,boss.y,'#ffbb00',22);
+  kills+=6;gainXP(10);bossActive=false;boss=null;
+  setTimeout(spawnLoop,1200);
+}
+
+function endGame(el){
+  running=false;if(spawnTimer)clearTimeout(spawnTimer);
+  if(el>best){best=el;bd.textContent=best.toFixed(1)+'秒';}
+  ov.innerHTML=`
+    <h2>💥 ゲームオーバー</h2>
+    <div style="font-size:42px;font-weight:500;color:#fff;margin:6px 0;text-shadow:0 0 20px #4af">${el.toFixed(1)}秒</div>
+    <p style="color:#889;font-size:13px;margin:0 0 4px">撃破数 ${kills} 個 ／ レベル ${level}</p>
+    <p style="color:#ffe04a;font-size:14px;margin:0 0 20px">${el>=best?'🎉 新記録！':'記録：'+best.toFixed(1)+'秒'}</p>
+    <button class="obtn" id="rb">もう一度</button>
+  `;
+  ov.style.display='flex';
+  document.getElementById('rb').onclick=()=>startGame();
+}
+
+function startGame(){if(animId)cancelAnimationFrame(animId);init();animId=requestAnimationFrame(loop);}
+function toggleMute(){alert('音設定は現在開発中です');}
+
+document.getElementById('sb').onclick=startGame;
+
+cv.addEventListener('touchmove',e=>{e.preventDefault();const r=cv.getBoundingClientRect();pointerX=(e.touches[0].clientX-r.left)*(W/r.width);},{passive:false});
+cv.addEventListener('touchstart',e=>{e.preventDefault();const r=cv.getBoundingClientRect();pointerX=(e.touches[0].clientX-r.left)*(W/r.width);fireHeld=true;},{passive:false});
+cv.addEventListener('touchend',()=>{fireHeld=false;});
+cv.addEventListener('mousemove',e=>{const r=cv.getBoundingClientRect();pointerX=(e.clientX-r.left)*(W/r.width);});
+cv.addEventListener('mousedown',()=>fireHeld=true);
+cv.addEventListener('mouseup',()=>fireHeld=false);
+document.addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();fireHeld=true;}});
+document.addEventListener('keyup',e=>{if(e.code==='Space')fireHeld=false;});
+</script>
+</body>
+</html>
 
